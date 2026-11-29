@@ -37,19 +37,26 @@ def _row_id(cur, table: str, where: str, params: tuple) -> str | None:
     return str(row["id"]) if row else None
 
 
-def _ensure(cur, table: str, values: dict, unique_col: str = "id") -> str:
-    unique_val = values[unique_col]
-    existing = _row_id(cur, table, f"{unique_col} = %s", (unique_val,))
+def _ensure(
+    cur,
+    table: str,
+    values: dict,
+    *,
+    lookup_col: str = "id",
+    conflict_col: str = "id",
+) -> str:
+    lookup_val = values[lookup_col]
+    existing = _row_id(cur, table, f"{lookup_col} = %s", (lookup_val,))
     if existing:
         return existing
     cols = ", ".join(values)
     placeholders = ", ".join(["%s"] * len(values))
     cur.execute(
         f"INSERT INTO {table} ({cols}) VALUES ({placeholders}) "
-        f"ON CONFLICT ({unique_col}) DO NOTHING;",
+        f"ON CONFLICT ({conflict_col}) DO NOTHING;",
         tuple(values.values()),
     )
-    resolved = _row_id(cur, table, f"{unique_col} = %s", (unique_val,))
+    resolved = _row_id(cur, table, f"{lookup_col} = %s", (lookup_val,))
     if resolved is None:
         raise RuntimeError(f"Failed to seed row in {table}: {values}")
     return resolved
@@ -65,13 +72,15 @@ def seed_staging() -> dict:
                 cur,
                 "brands",
                 {"id": _uid("brand"), "name_fa": "برند آزمایشی پل", "slug": "pol-e2e-brand"},
-                unique_col="slug",
+                lookup_col="slug",
+                conflict_col="slug",
             )
             category_id = _ensure(
                 cur,
                 "categories",
                 {"id": _uid("category"), "name_fa": "کالای اساسی", "slug": "pol-e2e-category"},
-                unique_col="slug",
+                lookup_col="slug",
+                conflict_col="slug",
             )
             subcategory_id = _ensure(
                 cur,
@@ -82,7 +91,8 @@ def seed_staging() -> dict:
                     "name_fa": "خشکبار و نوشیدنی",
                     "slug": "pol-e2e-subcategory",
                 },
-                unique_col="slug",
+                lookup_col="slug",
+                conflict_col="slug",
             )
 
             vendor_user_id = _ensure(
@@ -94,7 +104,8 @@ def seed_staging() -> dict:
                     "role": "VENDOR_OWNER",
                     "full_name": "بنکدار آزمایشی",
                 },
-                unique_col="phone_number",
+                lookup_col="phone_number",
+                conflict_col="phone_number",
             )
             vendor_org_id = _ensure(
                 cur,
@@ -130,7 +141,8 @@ def seed_staging() -> dict:
                     "min_order_value_toman": 0,
                     "status": "ACTIVE",
                 },
-                unique_col="user_id",
+                lookup_col="user_id",
+                conflict_col="id",
             )
 
             for sku, name in PRODUCTS:
@@ -147,7 +159,8 @@ def seed_staging() -> dict:
                         "is_active": True,
                         "is_verified": True,
                     },
-                    unique_col="master_sku",
+                    lookup_col="master_sku",
+                    conflict_col="master_sku",
                 )
                 vendor_product_id = _ensure(
                     cur,
@@ -202,7 +215,8 @@ def seed_staging() -> dict:
                         "role": "RETAILER_OWNER",
                         "full_name": f"خریدار آزمایشی {index:02d}",
                     },
-                    unique_col="phone_number",
+                    lookup_col="phone_number",
+                    conflict_col="phone_number",
                 )
                 org_id = _ensure(
                     cur,
@@ -239,7 +253,8 @@ def seed_staging() -> dict:
                         "address": f"اهواز، کیانپارس، فاز {index % 4 + 1}، پلاک {index + 1}",
                         "onboarding_status": "ACTIVE_SELF_SERVICE",
                     },
-                    unique_col="user_id",
+                    lookup_col="user_id",
+                    conflict_col="id",
                 )
                 summary["retailer_phones"].append(phone)
 
