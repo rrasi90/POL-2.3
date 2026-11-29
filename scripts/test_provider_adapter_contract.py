@@ -18,6 +18,8 @@ import requests
 
 from scripts import provider_adapters
 from scripts.provider_adapters import (
+    EmailResendOtpAdapter,
+    EmailSmtpOtpAdapter,
     GenericPushProviderAdapter,
     GenericSmsProviderAdapter,
     ProviderConfigurationError,
@@ -173,3 +175,87 @@ def test_request_fingerprint_is_stable_and_channel_scoped(monkeypatch):
     assert first.metadata["request_fingerprint"] == second.metadata["request_fingerprint"]
     assert first.metadata["request_fingerprint"] != pushed.metadata["request_fingerprint"]
     assert first.metadata["request_fingerprint"] != changed.metadata["request_fingerprint"]
+
+
+def test_email_resend_adapter_sends_otp_payload(monkeypatch):
+    monkeypatch.setenv("POL_SMS_PROVIDER", "EMAIL_RESEND")
+    monkeypatch.setenv("POL_RESEND_API_KEY", "re_test_123")
+    monkeypatch.setenv("POL_OTP_EMAIL_TO", "founder@example.com")
+    seen = {}
+
+    def fake_post(endpoint, json, headers, timeout):
+        seen["endpoint"] = endpoint
+        seen["json"] = json
+        seen["headers"] = headers
+        return FakeResponse(200, json_body={"id": "email_123"})
+
+    monkeypatch.setattr(provider_adapters.requests, "post", fake_post)
+    adapter = build_adapter("SMS")
+    assert isinstance(adapter, EmailResendOtpAdapter)
+    result = adapter.send(
+        phone_number="+989123456000",
+        title="POL Verification Code",
+        body="Your POL verification code is: 654321",
+        idempotency_key="otp-1",
+    )
+    assert result.provider == "EMAIL_RESEND"
+    assert result.provider_message_id == "email_123"
+    assert seen["json"]["to"] == ["founder@example.com"]
+    assert "654321" in seen["json"]["text"]
+    assert "+989123456000" in seen["json"]["text"]
+
+
+def test_email_smtp_adapter_requires_credentials_and_sends(monkeypatch):
+    monkeypatch.setenv("POL_SMS_PROVIDER", "EMAIL_SMTP")
+    monkeypatch.delenv("POL_SMTP_USER", raising=False)
+    monkeypatch.delenv("POL_SMTP_PASSWORD", raising=False)
+    try:
+        build_adapter("SMS")
+    except ProviderConfigurationError:
+        pass
+    else:
+        raise AssertionError("EMAIL_SMTP without credentials must fail closed")
+
+    monkeypatch.setenv("POL_SMTP_USER", "sender@example.com")
+    monkeypatch.setenv("POL_SMTP_PASSWORD", "app-pass")
+    monkeypatch.setenv("POL_OTP_EMAIL_TO", "inbox@example.com")
+    sent = {}
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout):
+            sent["host"] = host
+            sent["port"] = port
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def ehlo(self):
+            pass
+
+        def starttls(self):
+            sent["tls"] = True
+
+        def login(self, user, password):
+            sent["login"] = (user, password)
+
+        def send_message(self, msg):
+            sent["to"] = msg["To"]
+            sent["subject"] = msg["Subject"]
+            sent["body"] = msg.get_content()
+
+    monkeypatch.setattr(provider_adapters.smtplib, "SMTP", FakeSMTP)
+    adapter = build_adapter("SMS")
+    assert isinstance(adapter, EmailSmtpOtpAdapter)
+    result = adapter.send(
+        phone_number="+989123456000",
+        title="POL Verification Code",
+        body="Your POL verification code is: 112233",
+        idempotency_key="otp-2",
+    )
+    assert result.provider == "EMAIL_SMTP"
+    assert sent["tls"] is True
+    assert sent["to"] == "inbox@example.com"
+    assert "112233" in sent["body"]

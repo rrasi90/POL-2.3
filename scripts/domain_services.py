@@ -129,8 +129,20 @@ class AuthService:
         """, (otp_id, phone_number, code_hash, purpose, ip_address, OTP_MAX_ATTEMPTS, f"{OTP_TTL_SECONDS} seconds"))
         res = cur.fetchone()
 
-        if is_prod:
-            from scripts.provider_adapters import build_adapter, ProviderConfigurationError, ProviderTransientError
+        sms_provider = os.getenv("POL_SMS_PROVIDER", "").strip().upper()
+        is_staging_email = (
+            not is_prod
+            and not is_test
+            and sms_provider in {"EMAIL_SMTP", "EMAIL_RESEND"}
+        )
+
+        if is_prod or is_staging_email:
+            from scripts.provider_adapters import (
+                ProviderConfigurationError,
+                ProviderPermanentError,
+                ProviderTransientError,
+                build_adapter,
+            )
             try:
                 adapter = build_adapter("SMS")
                 adapter.send(
@@ -139,10 +151,15 @@ class AuthService:
                     body=f"Your POL verification code is: {code}",
                     idempotency_key=str(otp_id),
                 )
-            except ProviderConfigurationError:
-                raise RuntimeError("Production OTP delivery failed: SMS provider not configured. Set POL_SMS_ENDPOINT.")
-            except ProviderTransientError as exc:
-                raise RuntimeError(f"Production OTP delivery failed: provider transient error. {exc}") from exc
+            except ProviderConfigurationError as exc:
+                raise RuntimeError(
+                    "Production OTP delivery failed: SMS provider not configured. Set POL_SMS_ENDPOINT."
+                    if is_prod
+                    else f"Staging email OTP delivery failed: {exc}"
+                ) from exc
+            except (ProviderTransientError, ProviderPermanentError) as exc:
+                prefix = "Production" if is_prod else "Staging email"
+                raise RuntimeError(f"{prefix} OTP delivery failed: {exc}") from exc
         elif is_test and isinstance(res, dict):
             # Test-only convenience: expose the deterministic code only when the
             # environment is explicitly set to "test".
