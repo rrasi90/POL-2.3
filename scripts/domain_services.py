@@ -113,11 +113,20 @@ class AuthService:
         pol_environment = os.getenv("POL_ENV", "").lower()
         is_prod = environment in ("prod", "production") or pol_environment in ("prod", "production")
         is_test = environment == "test"
-        # Deterministic OTP is strictly test-only. Any non-test environment,
-        # including an unset/unknown environment, must use a cryptographically
-        # random code so a deployment misconfiguration cannot silently expose a predictable OTP.
+        staging_fixed_otp = os.getenv("POL_STAGING_FIXED_OTP", "").strip()
+        is_staging_fixed = (
+            environment == "staging"
+            and not is_prod
+            and len(staging_fixed_otp) == OTP_CODE_LENGTH
+            and staging_fixed_otp.isdigit()
+        )
+        # Deterministic OTP is strictly test-only (or explicit staging override).
+        # Any non-test/non-staging or production environment must use a cryptographically
+        # random code so a deployment misconfiguration cannot silently expose a static OTP.
         if is_test and not is_prod:
             code = f"{123456:0{OTP_CODE_LENGTH}d}"
+        elif is_staging_fixed:
+            code = staging_fixed_otp
         else:
             code = f"{secrets.randbelow(10 ** OTP_CODE_LENGTH):0{OTP_CODE_LENGTH}d}"
 
@@ -133,6 +142,7 @@ class AuthService:
         is_staging_email = (
             not is_prod
             and not is_test
+            and not is_staging_fixed
             and sms_provider in {"EMAIL_SMTP", "EMAIL_RESEND"}
         )
 

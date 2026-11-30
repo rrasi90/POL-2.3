@@ -258,6 +258,199 @@ def seed_staging() -> dict:
                 )
                 summary["retailer_phones"].append(phone)
 
+            summary["demo_accounts"] = []
+
+            # ---- Round demo accounts for each POL role -------------------
+            demo_retailer_phone = "+989120001111"
+            demo_retailer_uid = _ensure(
+                cur,
+                "users",
+                {
+                    "id": _uid("demo-user:RETAILER_OWNER"),
+                    "phone_number": demo_retailer_phone,
+                    "role": "RETAILER_OWNER",
+                    "full_name": "خریدار دمو",
+                },
+                lookup_col="phone_number",
+                conflict_col="phone_number",
+            )
+            demo_retailer_org = _ensure(
+                cur,
+                "organizations",
+                {
+                    "id": _uid("demo-org:RETAILER_OWNER"),
+                    "name": "سوپرمارکت دمو پُل",
+                    "org_type": "RETAILER",
+                    "status": "ACTIVE",
+                },
+            )
+            _ensure(
+                cur,
+                "organization_memberships",
+                {
+                    "id": _uid("demo-membership:RETAILER_OWNER"),
+                    "organization_id": demo_retailer_org,
+                    "user_id": demo_retailer_uid,
+                    "role": "RETAILER_OWNER",
+                    "status": "ACTIVE",
+                    "is_primary": True,
+                },
+            )
+            _ensure(
+                cur,
+                "retailers",
+                {
+                    "id": _uid("demo-retailer:RETAILER_OWNER"),
+                    "user_id": demo_retailer_uid,
+                    "organization_id": demo_retailer_org,
+                    "store_name": "سوپرمارکت دمو پُل",
+                    "city": "Ahvaz",
+                    "neighborhood": "کیانپارس",
+                    "address": "اهواز، کیانپارس، خیابان اصلی، پلاک ۱",
+                    "onboarding_status": "ACTIVE_SELF_SERVICE",
+                },
+                lookup_col="user_id",
+                conflict_col="id",
+            )
+            summary["demo_accounts"].append({"role": "RETAILER_OWNER", "phone": demo_retailer_phone})
+
+            demo_vendor_phone = "+989120002222"
+            demo_vendor_uid = _ensure(
+                cur,
+                "users",
+                {
+                    "id": _uid("demo-user:VENDOR_OWNER"),
+                    "phone_number": demo_vendor_phone,
+                    "role": "VENDOR_OWNER",
+                    "full_name": "بنکدار دمو",
+                },
+                lookup_col="phone_number",
+                conflict_col="phone_number",
+            )
+            demo_vendor_org = _ensure(
+                cur,
+                "organizations",
+                {
+                    "id": _uid("demo-org:VENDOR_OWNER"),
+                    "name": "بنکداری دمو پُل",
+                    "org_type": "VENDOR",
+                    "status": "ACTIVE",
+                },
+            )
+            _ensure(
+                cur,
+                "organization_memberships",
+                {
+                    "id": _uid("demo-membership:VENDOR_OWNER"),
+                    "organization_id": demo_vendor_org,
+                    "user_id": demo_vendor_uid,
+                    "role": "VENDOR_OWNER",
+                    "status": "ACTIVE",
+                    "is_primary": True,
+                },
+            )
+            demo_vendor_id = _ensure(
+                cur,
+                "vendors",
+                {
+                    "id": _uid("demo-vendor:VENDOR_OWNER"),
+                    "user_id": demo_vendor_uid,
+                    "organization_id": demo_vendor_org,
+                    "business_name": "بنکداری دمو پُل",
+                    "warehouse_address": "اهواز، شهرک بنکداران، فاز ۱، غرفه ۲",
+                    "min_order_value_toman": 0,
+                    "status": "ACTIVE",
+                },
+                lookup_col="user_id",
+                conflict_col="id",
+            )
+            for sku, _name in PRODUCTS:
+                product_id = _row_id(cur, "products", "master_sku = %s", (sku,))
+                if not product_id:
+                    continue
+                demo_vp_id = _ensure(
+                    cur,
+                    "vendor_products",
+                    {
+                        "id": _uid(f"demo-vp:{sku}"),
+                        "vendor_id": demo_vendor_id,
+                        "product_id": product_id,
+                        "vendor_sku": f"DEMO-{sku}",
+                        "packaging_unit": "CARTON",
+                        "pack_quantity": 12,
+                        "listing_status": "ACTIVE",
+                        "is_active": True,
+                    },
+                )
+                if not _row_id(cur, "vendor_inventory", "vendor_product_id = %s", (demo_vp_id,)):
+                    cur.execute(
+                        """
+                        INSERT INTO vendor_inventory
+                            (id, vendor_product_id, inventory_unit, physical_quantity,
+                             reserved_quantity, moq, freshness_status)
+                        VALUES (%s, %s, 'CARTON', 300, 0, 1, 'FRESH')
+                        ON CONFLICT DO NOTHING;
+                        """,
+                        (_uid(f"demo-inv:{sku}"), demo_vp_id),
+                    )
+                if not _row_id(
+                    cur,
+                    "vendor_prices",
+                    "vendor_product_id = %s AND is_current = TRUE",
+                    (demo_vp_id,),
+                ):
+                    cur.execute(
+                        """
+                        INSERT INTO vendor_prices
+                            (id, vendor_product_id, price_toman, is_current)
+                        VALUES (%s, %s, 245000, TRUE)
+                        ON CONFLICT DO NOTHING;
+                        """,
+                        (_uid(f"demo-price:{sku}"), demo_vp_id),
+                    )
+            summary["demo_accounts"].append({"role": "VENDOR_OWNER", "phone": demo_vendor_phone})
+
+            operator_org_id = _ensure(
+                cur,
+                "organizations",
+                {
+                    "id": _uid("demo-org:OPERATOR"),
+                    "name": "تیم عملیات پُل",
+                    "org_type": "OPERATOR",
+                    "status": "ACTIVE",
+                },
+            )
+            for role_name, phone_num, full_name in (
+                ("FIELD_ACTIVATOR", "+989120003333", "بازاریاب میدانی دمو"),
+                ("OPS_AGENT", "+989120004444", "اپراتور عملیات دمو"),
+                ("ADMIN_SUPER", "+989120005555", "مدیر کل دمو"),
+            ):
+                op_uid = _ensure(
+                    cur,
+                    "users",
+                    {
+                        "id": _uid(f"demo-user:{role_name}"),
+                        "phone_number": phone_num,
+                        "role": role_name,
+                        "full_name": full_name,
+                    },
+                    lookup_col="phone_number",
+                    conflict_col="phone_number",
+                )
+                _ensure(
+                    cur,
+                    "organization_memberships",
+                    {
+                        "id": _uid(f"demo-membership:{role_name}"),
+                        "organization_id": operator_org_id,
+                        "user_id": op_uid,
+                        "role": role_name,
+                        "status": "ACTIVE",
+                        "is_primary": True,
+                    },
+                )
+                summary["demo_accounts"].append({"role": role_name, "phone": phone_num})
+
         conn.commit()
     finally:
         conn.close()
